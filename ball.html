@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <title>Quantum Ball: Global Tournament</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Orbitron', sans-serif; }
+        #ui { position: fixed; top: 20px; left: 20px; color: #00f2ff; pointer-events: none; z-index: 10; text-shadow: 0 0 10px #00f2ff; display: none; }
+        #timerDisplay { font-size: 32px; color: #ff0055; margin-top: 10px; font-weight: bold; text-shadow: 0 0 15px #ff0055; }
+        .modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(0,0,20,0.95); padding: 40px; border: 3px solid #00f2ff; border-radius: 15px; z-index: 101; text-align: center; color: white; width: 400px; box-shadow: 0 0 40px #00f2ff; }
+        #mainMenu { display: block; }
+        #deathUI, #winUI { display: none; }
+        h1 { margin-top: 0; color: #00f2ff; font-size: 36px; text-shadow: 0 0 15px #00f2ff; }
+        button { background: #00f2ff; color: #000; border: none; padding: 15px 30px; font-size: 16px; font-weight: bold; cursor: pointer; font-family: 'Orbitron'; margin: 10px; border-radius: 5px; transition: 0.3s; width: 85%; }
+        button:hover { background: #fff; transform: scale(1.05); }
+        .multi-btn { background: #ff0055; color: white; }
+        input[type="text"] { width: 85%; padding: 12px; margin: 10px 0; font-family: 'Orbitron'; background: #111; color: #00f2ff; border: 1px solid #00f2ff; text-align: center; font-size: 16px; }
+        #lbList { list-style: none; padding: 0; margin: 20px 0; text-align: left; max-height: 200px; overflow-y: auto; }
+        #lbList li { background: #111; margin-bottom: 5px; padding: 10px; border-left: 4px solid #00f2ff; display: flex; justify-content: space-between; }
+    </style>
+</head>
+<body>
+
+    <div id="mainMenu" class="modal">
+        <h1>QUANTUM BALL</h1>
+        <p>Kamera Sorunu Giderildi - Mod Seçin</p>
+        <button onclick="startGame('normal')">TEK OYUNCULU</button>
+        <button class="multi-btn" onclick="startGame('multi')">ÇOK OYUNCULU</button>
+    </div>
+
+    <div id="ui">
+        <div id="modeText" style="font-size: 24px;">QUANTUM BALL</div>
+        <div id="timerDisplay">00:00.000</div>
+    </div>
+
+    <div id="deathUI" class="modal">
+        <h1 style="color: #ff0055;">ELENDİN!</h1>
+        <button onclick="resetToLastCheckpoint()">YENİDEN DENE</button>
+    </div>
+
+    <div id="winUI" class="modal">
+        <h1 style="color: #00ff88;">TEBRİKLER!</h1>
+        <p>Süren: <span id="finalTimeText"></span></p>
+        <div id="nameInputArea">
+            <input type="text" id="playerName" placeholder="Adını Gir..." maxlength="10">
+            <button onclick="saveScoreToCloud()">SKORU KAYDET</button>
+        </div>
+        <div id="leaderboardArea" style="display:none;">
+            <h2>DÜNYA SIRALAMASI</h2>
+            <ul id="lbList"></ul>
+            <button onclick="location.reload()">MENÜ</button>
+        </div>
+    </div>
+
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+<script>
+    const firebaseConfig = {
+        apiKey: "AIzaSyCCFZU_q6y-qaDfimABPd9wDgSGF-0rV0Q",
+        authDomain: "cyberball-6f116.firebaseapp.com",
+        projectId: "cyberball-6f116",
+        storageBucket: "cyberball-6f116.firebasestorage.app",
+        messagingSenderId: "704610627808",
+        appId: "1:704610627808:web:13f96152956404750ee085",
+        databaseURL: "https://cyberball-6f116-default-rtdb.firebaseio.com"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const database = firebase.database();
+
+    let scene, camera, renderer, player, playerBall, clock;
+    let platforms = [], velocity = new THREE.Vector3(), jumpCount = 0;
+    let keys = { w:false, s:false, a:false, d:false };
+    let lastCheckpoint = new THREE.Vector3(0, 5, 0);
+    let isGameRunning = false, gameMode = "", isGameOver = false, timerActive = false, startTime = 0, finalTimeMs = 0;
+    let myId = "p_" + Math.floor(Math.random() * 9999);
+    let otherPlayersMeshes = {};
+
+    init();
+
+    function init() {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x020205);
+        camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+        clock = new THREE.Clock();
+        renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+        scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+
+        player = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 16), new THREE.MeshPhongMaterial({ color: 0x00f2ff, wireframe: true }));
+        player.position.copy(lastCheckpoint);
+        scene.add(player);
+
+        buildCourse();
+        setupInput();
+        animate();
+    }
+
+    function buildCourse() {
+        addPlatform(0, 0, 0, 15, 15, 0x222244);
+        addPlatform(0, 3, -25, 6, 6, 0x00ffcc);
+        addPlatform(0, 8, -50, 10, 10, 0x111122, "checkpoint");
+        addPlatform(0, 8, -65, 8, 8, 0xaa00ff, "bouncer"); 
+        addPlatform(0, 30, -90, 12, 12, 0x00ff88, "checkpoint");
+        for (let i = 0; i < 7; i++) {
+            const zPos = -105 - (i * 9);
+            const safe = Math.random() < 0.5;
+            addPlatform(-4.5, 30, zPos, 7, 7, 0x88ccff, safe ? "glass" : "breakableGlass");
+            addPlatform(4.5, 30, zPos, 7, 7, 0x88ccff, safe ? "breakableGlass" : "glass");
+        }
+        addPlatform(0, 30, -180, 20, 20, 0xffff00, "finish");
+    }
+
+    function addPlatform(x,y,z,w,d,color,type="normal"){
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w,1,d), new THREE.MeshPhongMaterial({color, transparent:type.includes("Glass"), opacity:type.includes("Glass")?0.4:1}));
+        m.position.set(x,y,z); m.userData={type}; scene.add(m); platforms.push(m);
+    }
+
+    function startGame(mode) {
+        gameMode = mode; isGameRunning = true;
+        document.getElementById("mainMenu").style.display = "none";
+        document.getElementById("ui").style.display = "block";
+        if(mode === 'multi') initMultiplayer();
+        renderer.domElement.requestPointerLock();
+    }
+
+    function setupInput() {
+        window.addEventListener('keydown', (e) => {
+            if(!isGameRunning || isGameOver) return;
+            const k = e.code.toLowerCase();
+            if(!timerActive && ['keyw','keys','keya','keyd','space'].includes(k)) { timerActive=true; startTime=Date.now(); }
+            if(k === 'keyw') keys.w = true; if(k === 'keys') keys.s = true;
+            if(k === 'keya') keys.a = true; if(k === 'keyd') keys.d = true;
+            if(k === 'space' && jumpCount < 2) { velocity.y = 15; jumpCount++; }
+        });
+        window.addEventListener('keyup', (e) => {
+            const k = e.code.toLowerCase();
+            if(k === 'keyw') keys.w = false; if(k === 'keys') keys.s = false;
+            if(k === 'keya') keys.a = false; if(k === 'keyd') keys.d = false;
+        });
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+        const dt = clock.getDelta();
+
+        if (!isGameRunning) {
+            // Menü Kamerası: Yumuşak dönüş
+            camera.position.x = Math.sin(Date.now() * 0.0005) * 20;
+            camera.position.z = Math.cos(Date.now() * 0.0005) * 20 + 20;
+            camera.position.y = 15;
+            camera.lookAt(0, 0, -10);
+        } else if (!isGameOver) {
+            // OYUN İÇİ KAMERA: Topu arkadan takip eder (Parenting yok, manuel takip)
+            const targetX = player.position.x;
+            const targetY = player.position.y + 6; // Topun 6 birim üstü
+            const targetZ = player.position.z + 14; // Topun 14 birim arkası
+
+            // Kamerayı pürüzsüzce takip ettir
+            camera.position.x += (targetX - camera.position.x) * 0.1;
+            camera.position.y += (targetY - camera.position.y) * 0.1;
+            camera.position.z += (targetZ - camera.position.z) * 0.1;
+            camera.lookAt(player.position.x, player.position.y, player.position.z - 5);
+
+            // Hareket Mantığı
+            velocity.y -= 38 * dt;
+            let move = new THREE.Vector3();
+            if(keys.w) move.z = -1; if(keys.s) move.z = 1; if(keys.a) move.x = -1; if(keys.d) move.x = 1;
+            if(move.length() > 0) {
+                move.normalize();
+                player.position.addScaledVector(move, 22 * dt);
+                player.rotation.x -= move.z * 5 * dt;
+                player.rotation.z += move.x * 5 * dt;
+            }
+            player.position.y += velocity.y * dt;
+
+            // Multiplayer Konum Gönder
+            if(gameMode === 'multi') {
+                database.ref('active_players/' + myId).set({x:player.position.x, y:player.position.y, z:player.position.z, ls:Date.now()});
+            }
+
+            // Çarpışma
+            const pBox = new THREE.Box3().setFromObject(player);
+            platforms.forEach(p => {
+                if(!p.visible) return;
+                const platBox = new THREE.Box3().setFromObject(p);
+                if(pBox.intersectsBox(platBox) && velocity.y <= 0 && player.position.y > p.position.y) {
+                    if(p.userData.type === "breakableGlass") { p.visible = false; return; }
+                    player.position.y = platBox.max.y + 1; velocity.y = 0; jumpCount = 0;
+                    if(p.userData.type === "bouncer") velocity.y = 42;
+                    if(p.userData.type === "checkpoint") lastCheckpoint.copy(p.position);
+                    if(p.userData.type === "finish") gameWon();
+                }
+            });
+            if(player.position.y < -30) die();
+            if(timerActive) document.getElementById('timerDisplay').innerText = formatTime(Date.now() - startTime);
+        }
+        renderer.render(scene, camera);
+    }
+
+    function initMultiplayer() {
+        database.ref('active_players').on('value', (s) => {
+            const data = s.val() || {};
+            for(let id in data) {
+                if(id === myId) continue;
+                if(Date.now() - data[id].ls > 5000) {
+                    if(otherPlayersMeshes[id]) { scene.remove(otherPlayersMeshes[id]); delete otherPlayersMeshes[id]; }
+                    continue;
+                }
+                if(!otherPlayersMeshes[id]) {
+                    otherPlayersMeshes[id] = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 12), new THREE.MeshPhongMaterial({color: 0xff0055, wireframe:true}));
+                    scene.add(otherPlayersMeshes[id]);
+                }
+                otherPlayersMeshes[id].position.set(data[id].x, data[id].y, data[id].z);
+            }
+        });
+        database.ref('active_players/' + myId).onDisconnect().remove();
+    }
+
+    function formatTime(ms) {
+        let m=Math.floor(ms/60000), s=Math.floor((ms%60000)/1000), ms2=Math.floor(ms%1000);
+        return `${m}:${s<10?'0':''}${s}.${ms2}`;
+    }
+    function die() { isGameOver = true; document.getElementById("deathUI").style.display = "block"; document.exitPointerLock(); }
+    function resetToLastCheckpoint() {
+        platforms.forEach(p=>p.visible=true); player.position.copy(lastCheckpoint).y+=5;
+        velocity.set(0,0,0); isGameOver=false; document.getElementById("deathUI").style.display="none";
+        renderer.domElement.requestPointerLock();
+    }
+    function gameWon() {
+        isGameOver = true; timerActive = false; finalTimeMs = Date.now() - startTime;
+        document.getElementById("finalTimeText").innerText = formatTime(finalTimeMs);
+        document.getElementById("winUI").style.display = "block"; document.exitPointerLock();
+        if(gameMode === 'multi') database.ref('active_players/' + myId).remove();
+    }
+    function saveScoreToCloud() {
+        const n = document.getElementById("playerName").value || "Anonim";
+        database.ref('quantum_ball').push({name:n, timeMs:finalTimeMs}).then(()=>loadGlobalLeaderboard());
+    }
+    function loadGlobalLeaderboard() {
+        document.getElementById("nameInputArea").style.display="none"; document.getElementById("leaderboardArea").style.display="block";
+        database.ref('quantum_ball').orderByChild('timeMs').limitToFirst(10).once('value', (s)=>{
+            const list = document.getElementById("lbList"); list.innerHTML = "";
+            let r = 1; s.forEach((c)=>{
+                list.innerHTML += `<li><span>${r}. ${c.val().name}</span> <span>${formatTime(c.val().timeMs)}</span></li>`; r++;
+            });
+        });
+    }
+</script>
+</body>
+</html>
